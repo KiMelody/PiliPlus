@@ -413,7 +413,8 @@ class _PostPanelState extends State<PostPanel>
                       onSelected: (e) {
                         bool flag = false;
                         if (item.category == SegmentType.exclusive_access ||
-                            item.category == SegmentType.poi_highlight) {
+                            item.category == SegmentType.poi_highlight ||
+                            item.category == SegmentType.aigc) {
                           flag = true;
                         }
                         item.category = e;
@@ -430,6 +431,7 @@ class _PostPanelState extends State<PostPanel>
                               value: item.segment.first,
                             );
                             break;
+                          case SegmentType.aigc:
                           case SegmentType.exclusive_access:
                             PostPanel.updateSegment(
                               isFirst: true,

@@ -3,7 +3,6 @@ import 'dart:io';
 import 'package:PiliPlus/common/widgets/gesture/horizontal_drag_gesture_recognizer.dart'
     show deviceTouchSlop;
 import 'package:PiliPlus/common/widgets/pair.dart';
-import 'package:PiliPlus/http/constants.dart';
 import 'package:PiliPlus/models/common/bar_hide_type.dart';
 import 'package:PiliPlus/models/common/dynamic/dynamic_badge_mode.dart';
 import 'package:PiliPlus/models/common/dynamic/dynamics_type.dart';
@@ -138,13 +137,14 @@ abstract final class Pref {
 
   static List<Color> get blockColor {
     final list = _setting.get(SettingBoxKey.blockColor) as List?;
-    if (list == null || list.length != SegmentType.values.length) {
-      return SegmentType.values.map((i) => i.color).toList();
-    }
     return SegmentType.values.map(
       (item) {
-        final String e = list[item.index];
-        final color = e.isNotEmpty ? int.tryParse('FF$e', radix: 16) : null;
+        final value = list != null && item.index < list.length
+            ? list[item.index]
+            : null;
+        final color = value is String && value.isNotEmpty
+            ? int.tryParse('FF$value', radix: 16)
+            : null;
         return color != null ? Color(color) : item.color;
       },
     ).toList();
@@ -346,10 +346,38 @@ abstract final class Pref {
   static bool get blockToast =>
       _setting.get(SettingBoxKey.blockToast, defaultValue: true);
 
-  static String get blockServer => _setting.get(
-    SettingBoxKey.blockServer,
-    defaultValue: HttpString.sponsorBlockBaseUrl,
-  );
+  /// 留空表示自动选择官方节点；旧默认地址已停服，视为未配置。
+  static String get blockServer {
+    final server = _setting.get(SettingBoxKey.blockServer);
+    if (server is! String) return '';
+    final value = server.trim().replaceFirst(RegExp(r'/+$'), '');
+    if (value.isEmpty || value == 'https://www.bsbsb.top') {
+      return '';
+    }
+    return value;
+  }
+
+  static (int, List<String>)? get blockServerCache {
+    final cache = _setting.get(SettingBoxKey.blockServerCache);
+    if (cache is Map) {
+      final time = cache['time'];
+      final servers = cache['servers'];
+      if (time is int && servers is List) {
+        final list = servers.whereType<String>().toList();
+        if (list.isNotEmpty) {
+          return (time, list);
+        }
+      }
+    }
+    return null;
+  }
+
+  static Future<void> setBlockServerCache(List<String> servers) async {
+    await _setting.put(SettingBoxKey.blockServerCache, {
+      'time': DateTime.now().millisecondsSinceEpoch,
+      'servers': servers,
+    });
+  }
 
   static bool get blockTrack =>
       _setting.get(SettingBoxKey.blockTrack, defaultValue: !kDebugMode);

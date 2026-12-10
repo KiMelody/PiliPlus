@@ -22,6 +22,9 @@ final _setCookieReg = RegExp('(?<=)(,)(?=[^;]+?=)');
 class AccountManager extends Interceptor {
   AccountManager();
 
+  /// 标记请求不携带 B 站账号信息（用于空降助手等第三方服务）
+  static const String skipBiliHeaders = 'skipBiliHeaders';
+
   static String blockServer = Pref.blockServer;
 
   static String getCookies(List<Cookie> cookies) {
@@ -42,6 +45,10 @@ class AccountManager extends Interceptor {
 
   @override
   void onRequest(RequestOptions options, RequestInterceptorHandler handler) {
+    if (options.extra[skipBiliHeaders] == true) {
+      return handler.next(options);
+    }
+
     final path = options.path;
 
     final account = _bindRequestAccount(options);
@@ -215,7 +222,7 @@ class AccountManager extends Interceptor {
   }
 
   static bool _skipCookie(String path) {
-    return path.startsWith(blockServer) ||
+    return (blockServer.isNotEmpty && path.startsWith(blockServer)) ||
         path.contains('hdslb.com') ||
         path.contains('biliimg.com');
   }
@@ -235,9 +242,11 @@ class AccountManager extends Interceptor {
   }
 
   static Account? _boundRequestAccount(RequestOptions options) {
+    if (options.extra[skipBiliHeaders] == true) return null;
     final path = options.path;
-    final account = options.extra['account'] as Account;
-    if (account is NoAccount ||
+    final account = options.extra['account'] as Account?;
+    if (account == null ||
+        account is NoAccount ||
         path.startsWith(HttpString.appBaseUrl) ||
         _skipCookie(path)) {
       return null;

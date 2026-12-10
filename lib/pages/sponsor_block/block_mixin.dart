@@ -136,28 +136,25 @@ mixin BlockMixin on GetxController {
       try {
         final duration = list.first.videoDuration ?? timeLength!;
         // segmentList
-        _segmentList.addAll(
-          list
-              .where(
-                (item) =>
-                    blockConfig.enableList.contains(item.category) &&
-                    item.segment[1] >= item.segment[0],
-              )
-              .map(
-                (item) {
-                  final segmentModel = SegmentModel.fromItemModel(
-                    item,
-                    isBlock ? blockConfig : null,
-                  );
-                  if (segmentModel.segment == const (0, 0)) {
-                    videoLabel?.value +=
-                        '${videoLabel!.value.isNotEmpty ? '/' : ''}${segmentModel.segmentType.title}';
-                  }
-
-                  return segmentModel;
-                },
-              ),
-        );
+        for (final item in list) {
+          final type = SegmentType.fromServerName(item.category);
+          if (type == null ||
+              !blockConfig.enableList.contains(type.name) ||
+              item.segment.length < 2 ||
+              item.segment[1] < item.segment[0]) {
+            continue;
+          }
+          final segmentModel = SegmentModel.fromItemModel(
+            item,
+            type,
+            isBlock ? blockConfig : null,
+          );
+          if (segmentModel.segment == const (0, 0)) {
+            videoLabel?.value +=
+                '${videoLabel!.value.isNotEmpty ? '/' : ''}${segmentModel.segmentType.title}';
+          }
+          _segmentList.add(segmentModel);
+        }
 
         // _segmentProgressList
         segmentProgressList.addAll(

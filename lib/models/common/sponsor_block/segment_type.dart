@@ -112,9 +112,16 @@ enum SegmentType {
     Color(0xFFe53935),
     [ActionType.mute],
   ),
+  aigc(
+    'AIGC内容',
+    'AIGC',
+    '仅用于对整个视频进行标记。适用于配音、文案或画面由 AI 生成的视频，不用于标记视频中的片段。',
+    Color(0xFF7c4dff),
+    [ActionType.full],
+  ),
   ;
 
-  /// from https://github.com/hanydd/BilibiliSponsorBlock/blob/master/public/_locales/zh_CN/messages.json
+  /// from https://github.com/BilibiliSponsorBlock/plugin/blob/master/public/_locales/zh_CN/messages.json
   final String title;
   final String shortTitle;
   final String description;
@@ -128,6 +135,22 @@ enum SegmentType {
     this.color,
     this.toActionType,
   );
+
+  /// 服务器返回的 AIGC 四个子分类共用一个设置项，未知分类返回 null。
+  static SegmentType? fromServerName(String name) {
+    if (name.startsWith('aigc_')) {
+      return aigc;
+    }
+    for (final type in values) {
+      if (type.name == name) {
+        return type;
+      }
+    }
+    return null;
+  }
+
+  /// 提交给服务器时使用的分类名。
+  String get serverName => this == aigc ? 'aigc_overall' : name;
 }
 
 // List<SegmentType> _actionType2SegmentType(ActionType actionType) {

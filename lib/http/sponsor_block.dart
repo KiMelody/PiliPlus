@@ -5,21 +5,26 @@ import 'package:PiliPlus/common/constants.dart';
 import 'package:PiliPlus/http/init.dart';
 import 'package:PiliPlus/http/loading_state.dart';
 import 'package:PiliPlus/http/sponsor_block_api.dart';
+import 'package:PiliPlus/http/sponsor_block_server.dart';
 import 'package:PiliPlus/models/common/sponsor_block/post_segment_model.dart';
 import 'package:PiliPlus/models/common/sponsor_block/segment_type.dart';
 import 'package:PiliPlus/models_new/sponsor_block/segment_item.dart';
 import 'package:PiliPlus/models_new/sponsor_block/user_info.dart';
+import 'package:PiliPlus/utils/accounts/account_manager/account_mgr.dart';
 import 'package:PiliPlus/utils/storage_pref.dart';
 import 'package:PiliPlus/utils/utils.dart';
 import 'package:dio/dio.dart';
-import 'package:flutter/foundation.dart' show kDebugMode;
+import 'package:flutter/foundation.dart' show debugPrint, kDebugMode;
 
-/// https://github.com/hanydd/BilibiliSponsorBlock/wiki/API
+/// https://github.com/BilibiliSponsorBlock/server
 abstract final class SponsorBlock {
-  static String get blockServer => Pref.blockServer;
   static final options = Options(
     followRedirects: true,
-    // https://github.com/hanydd/BilibiliSponsorBlock/wiki/API#1-%E5%85%AC%E7%94%A8%E5%8F%82%E6%95%B0
+    connectTimeout: const Duration(seconds: 6),
+    receiveTimeout: const Duration(seconds: 15),
+    // 不向第三方服务器发送 B 站账号信息
+    extra: {AccountManager.skipBiliHeaders: true},
+    // https://github.com/BilibiliSponsorBlock/server
     headers: kDebugMode
         ? null
         : {
@@ -51,19 +56,84 @@ abstract final class SponsorBlock {
     return Error(statusMessage, code: res.statusCode);
   }
 
-  static String _api(String url) => '$blockServer/api/$url';
+  static Response _serverUnavailable() => Response(
+    requestOptions: RequestOptions(path: ''),
+    statusCode: -1,
+    data: {'message': '无法连接空降服务器'},
+  );
+
+  static Future<Response> _send(
+    Future<Response> Function(String server) request, {
+    bool retry = true,
+  }) async {
+    final servers = await SponsorBlockServer.candidates();
+    if (servers.isEmpty) {
+      return _serverUnavailable();
+    }
+    final candidates = retry ? servers : [servers.first];
+    for (var i = 0; i < candidates.length; i++) {
+      final server = candidates[i];
+      try {
+        final res = await request(server);
+        final statusCode = res.statusCode ?? -1;
+        // Request 内部捕获 DioException 后返回 -1
+        if (statusCode < 0 || statusCode >= 500) {
+          SponsorBlockServer.markFailure(server);
+          if (i == candidates.length - 1) {
+            return res;
+          }
+          continue;
+        }
+        SponsorBlockServer.markSuccess(server);
+        return res;
+      } catch (e) {
+        if (kDebugMode) {
+          debugPrint('sponsorblock request failed ($server): $e');
+        }
+        SponsorBlockServer.markFailure(server);
+        if (i == candidates.length - 1) {
+          break;
+        }
+      }
+    }
+    return _serverUnavailable();
+  }
+
+  static Future<Response> _get(
+    String api, {
+    Map<String, dynamic>? queryParameters,
+  }) => _send(
+    (server) => Request().get(
+      '$server/api/$api',
+      queryParameters: queryParameters,
+      options: options,
+    ),
+  );
+
+  static Future<Response> _post(
+    String api, {
+    Map<String, dynamic>? queryParameters,
+    Object? data,
+  }) => _send(
+    (server) => Request().post(
+      '$server/api/$api',
+      queryParameters: queryParameters,
+      data: data,
+      options: options,
+    ),
+    retry: false,
+  );
 
   static Future<LoadingState<List<SegmentItemModel>>> getSkipSegments({
     required String bvid,
     required int cid,
   }) async {
-    final res = await Request().get(
-      _api(SponsorBlockApi.skipSegments),
+    final res = await _get(
+      SponsorBlockApi.skipSegments,
       queryParameters: {
         'videoID': bvid,
         'cid': cid,
       },
-      options: options,
     );
 
     if (res.statusCode == 200) {
@@ -80,52 +150,58 @@ abstract final class SponsorBlock {
     SegmentType? category,
   }) async {
     assert((type == null) != (category == null));
-    final res = await Request().post(
-      _api(SponsorBlockApi.voteOnSponsorTime),
+    final res = await _post(
+      SponsorBlockApi.voteOnSponsorTime,
       queryParameters: {
         'UUID': uuid,
         'type': ?type,
-        'category': ?category?.name,
+        'category': ?category?.serverName,
         'userID': Pref.blockUserID,
       },
-      options: options,
     );
     return res.statusCode == 200 ? const Success(null) : getErrMsg(res);
   }
 
   static Future<LoadingState<void>> viewedVideoSponsorTime(String uuid) async {
-    final res = await Request().post(
-      _api(SponsorBlockApi.viewedVideoSponsorTime),
+    final res = await _post(
+      SponsorBlockApi.viewedVideoSponsorTime,
       data: {'UUID': uuid},
-      options: options,
     );
     return res.statusCode == 200 ? const Success(null) : getErrMsg(res);
   }
 
   static Future<LoadingState<void>> uptimeStatus() async {
-    final res = await Request().get(
-      _api(SponsorBlockApi.uptimeStatus),
-      options: options,
-    );
-    if (res.statusCode == 200 &&
-        res.data is String &&
-        Utils.isStringNumeric(res.data)) {
-      return const Success(null);
+    final servers = await SponsorBlockServer.candidates();
+    for (final server in servers) {
+      try {
+        final res = await Request().get(
+          '$server/api/${SponsorBlockApi.uptimeStatus}',
+          options: options,
+        );
+        if (res.statusCode == 200 &&
+            res.data is String &&
+            Utils.isStringNumeric(res.data)) {
+          SponsorBlockServer.markSuccess(server);
+          return const Success(null);
+        }
+        SponsorBlockServer.markFailure(server);
+      } catch (_) {
+        SponsorBlockServer.markFailure(server);
+      }
     }
-    return getErrMsg(res);
+    return const Error('无法连接空降服务器');
   }
 
   static Future<LoadingState<UserInfo>> userInfo(
     List<String> query, {
     String? userId,
   }) async {
-    final res = await Request().get(
-      _api(SponsorBlockApi.userInfo),
+    final res = await _get(
+      SponsorBlockApi.userInfo,
       queryParameters: {
         'userID': userId ?? Pref.blockUserID,
         'values': jsonEncode(query),
       },
-      options: options,
     );
     if (res.statusCode == 200) {
       return Success(UserInfo.fromJson(res.data));
@@ -139,8 +215,8 @@ abstract final class SponsorBlock {
     required double videoDuration,
     required List<PostSegmentModel> segments,
   }) async {
-    final res = await Request().post(
-      _api(SponsorBlockApi.skipSegments),
+    final res = await _post(
+      SponsorBlockApi.skipSegments,
       data: {
         'videoID': bvid,
         'cid': cid.toString(),
@@ -153,13 +229,12 @@ abstract final class SponsorBlock {
             .map(
               (item) => {
                 'segment': [item.segment.first, item.segment.second],
-                'category': item.category.name,
+                'category': item.category.serverName,
                 'actionType': item.actionType.name,
               },
             )
             .toList(),
       },
-      options: options,
     );
 
     if (res.statusCode == 200) {
@@ -183,13 +258,12 @@ abstract final class SponsorBlock {
     required String bvid,
     required int cid,
   }) async {
-    final res = await Request().get(
-      _api(SponsorBlockApi.portVideo),
+    final res = await _get(
+      SponsorBlockApi.portVideo,
       queryParameters: {
         'videoID': bvid,
         'cid': cid.toString(),
       },
-      options: options,
     );
 
     if (res.statusCode == 200) {
@@ -208,8 +282,8 @@ abstract final class SponsorBlock {
     required String ytbId,
     required int videoDuration,
   }) async {
-    final res = await Request().post(
-      _api(SponsorBlockApi.portVideo),
+    final res = await _post(
+      SponsorBlockApi.portVideo,
       data: {
         'bvID': bvid,
         'cid': cid.toString(),
@@ -217,7 +291,6 @@ abstract final class SponsorBlock {
         'userID': Pref.blockUserID,
         'biliDuration': videoDuration,
       },
-      options: options,
     );
 
     if (res.statusCode == 200) {

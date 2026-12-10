@@ -19,9 +19,9 @@ class SegmentModel implements Comparable<SegmentModel> {
 
   factory SegmentModel.fromItemModel(
     SegmentItemModel model,
+    SegmentType segmentType,
     BlockConfigMixin? config,
   ) {
-    final segmentType = SegmentType.values.byName(model.category);
     final segment = (model.segment[0], model.segment[1]);
     SkipType skipType;
     if (config != null) {
